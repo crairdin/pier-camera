@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Pier Camera Snapshots</title>
+  <link rel="stylesheet" href="gallery.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Pier Camera Snapshots</h1>
+        <p id="updated">Loading recent images…</p>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </header>
+    <section class="controls" aria-label="Snapshot controls">
+      <label>Camera <select id="camera"></select></label>
+      <label class="timeline">Time <input id="timeline" type="range" min="0" max="0" value="0"><output id="time"></output></label>
+      <span id="position" class="muted"></span>
+    </section>
+    <section class="viewer">
+      <p id="message">Waiting for images…</p>
+      <img id="snapshot" alt="Selected camera snapshot" hidden>
+      <button id="openImage" type="button" hidden>Open full-size image</button>
+    </section>
+  </main>
+  <script src="gallery.js" defer></script>
+</body>
+</html>

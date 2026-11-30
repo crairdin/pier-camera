@@ -1,0 +1,18 @@
+[Unit]
+Description=Pier Camera Snapshot Receiver
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/astro-snapshot-receiver.env
+ExecStart=/usr/bin/python3 %h/.local/lib/astro-snapshot-receiver/server.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/www/astro-site/astro-snapshots
+
+[Install]
+WantedBy=default.target
