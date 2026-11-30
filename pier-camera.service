@@ -1,0 +1,21 @@
+[Unit]
+Description=Pier Camera Web Preview
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__PIER_USER__
+EnvironmentFile=-/etc/default/pier-camera
+ExecStart=/usr/bin/python3 /opt/pier-camera/app.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+StateDirectory=pier-camera
+StateDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target
