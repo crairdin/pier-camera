@@ -49,4 +49,10 @@ serve that directory. The receiver does not configure DNS, TLS, reverse proxy,
 firewall, or public access rules.
 
 The gallery expects to be served from the `astro-snapshots/` path. Adjust its
-static-site route if another URL layout is used.
+static-site route if another URL layout is used. Copy `gallery.html` to that
+path as `index.html`, along with `gallery.css` and `gallery.js`.
+
+The gallery shows up to five camera thumbnails at once; the arrows scroll
+through additional cameras. Set `THUMBNAILS_VISIBLE` in `gallery.js` and the
+matching `repeat(...)` value in `gallery.css` together if a different limit is
+needed.

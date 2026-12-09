@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title>Pier Camera Snapshots</title>
-  <link rel="stylesheet" href="gallery.css">
+  <link rel="stylesheet" href="gallery.css?v=4">
 </head>
 <body>
   <main>
@@ -17,16 +17,21 @@
       <button id="refresh" type="button">Refresh</button>
     </header>
     <section class="controls" aria-label="Snapshot controls">
-      <label>Camera <select id="camera"></select></label>
-      <label class="timeline">Time <input id="timeline" type="range" min="0" max="0" value="0"><output id="time"></output></label>
+      <label class="camera-control">Camera <select id="camera"></select></label>
       <span id="position" class="muted"></span>
+      <label class="timeline">Time <input id="timeline" type="range" min="0" max="0" value="0"><output id="time"></output></label>
     </section>
     <section class="viewer">
       <p id="message">Waiting for images…</p>
       <img id="snapshot" alt="Selected camera snapshot" hidden>
       <button id="openImage" type="button" hidden>Open full-size image</button>
     </section>
+    <section id="cameraStrip" class="camera-strip" aria-label="Latest image from each camera" hidden>
+      <button id="thumbPrev" class="strip-arrow" type="button" aria-label="Scroll cameras left" disabled><span aria-hidden="true">←</span></button>
+      <div id="thumbnailList" class="thumbnail-list" role="list"></div>
+      <button id="thumbNext" class="strip-arrow" type="button" aria-label="Scroll cameras right" disabled><span aria-hidden="true">→</span></button>
+    </section>
   </main>
-  <script src="gallery.js" defer></script>
+  <script src="gallery.js?v=4" defer></script>
 </body>
 </html>
