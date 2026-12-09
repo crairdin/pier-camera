@@ -77,6 +77,13 @@ the gallery reads its generated JSON index. It is optional and is not needed
 for camera viewing or local recording. Configure its bind address, token,
 storage path, retention, and static-site routing for the specific server.
 
+Snapshot uploads use the latest preview frame for the selected camera. For
+other attached cameras, the app captures a fresh frame using that camera's saved
+gain and exposure profile. Auto settings use a brief video capture so the
+camera can adjust before the frame is uploaded. Cameras without a saved profile
+default to maximum gain and auto exposure. Profiles are associated with camera
+serial numbers when available.
+
 ## Data and configuration
 
 - Service configuration: `/etc/default/pier-camera`

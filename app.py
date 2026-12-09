@@ -131,6 +131,15 @@ class StateStore:
                 alias TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS snapshot_camera_settings (
+                identity TEXT PRIMARY KEY,
+                model_name TEXT NOT NULL,
+                gain_value INTEGER,
+                gain_auto INTEGER,
+                exposure_value INTEGER,
+                exposure_auto INTEGER,
+                updated_at TEXT NOT NULL
+            )""")
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
@@ -153,6 +162,26 @@ class StateStore:
                        (str(camera_id), model_name, datetime.now(timezone.utc).isoformat()))
             db.execute(f"UPDATE camera_settings SET model_name=?, {value_col}=?, {auto_col}=?, updated_at=? WHERE camera_id=?",
                        (model_name, int(value), int(bool(auto)), datetime.now(timezone.utc).isoformat(), str(camera_id)))
+
+    def snapshot_camera_settings(self, identity):
+        with self.lock, self.connect() as db:
+            row = db.execute("SELECT model_name, gain_value, gain_auto, exposure_value, exposure_auto "
+                             "FROM snapshot_camera_settings WHERE identity=?", (str(identity),)).fetchone()
+        if row is None:
+            return None
+        return {"model_name": row[0],
+                "gain": {"value": row[1], "auto": bool(row[2])} if row[1] is not None else None,
+                "exposure": {"value": row[3], "auto": bool(row[4])} if row[3] is not None else None}
+
+    def save_snapshot_control(self, identity, model_name, name, value, auto):
+        columns = {"gain": ("gain_value", "gain_auto"), "exposure": ("exposure_value", "exposure_auto")}
+        value_col, auto_col = columns[name]
+        now = datetime.now(timezone.utc).isoformat()
+        with self.lock, self.connect() as db:
+            db.execute("INSERT OR IGNORE INTO snapshot_camera_settings(identity, model_name, updated_at) VALUES(?,?,?)",
+                       (str(identity), model_name, now))
+            db.execute(f"UPDATE snapshot_camera_settings SET model_name=?, {value_col}=?, {auto_col}=?, updated_at=? WHERE identity=?",
+                       (model_name, int(value), int(bool(auto)), now, str(identity)))
 
     def save_view(self, camera_id, model_name, zoom, rotation):
         with self.lock, self.connect() as db:
@@ -663,6 +692,7 @@ class ZwoCamera:
             while int(cam_id) in self.snapshot_busy:
                 self.snapshot_condition.wait(timeout=1)
             if self.cam_id is not None:
+                self.save_active_snapshot_profile()
                 self.lib.ASIStopVideoCapture(self.cam_id)
                 self.lib.ASICloseCamera(self.cam_id)
                 self.cam_id = None
@@ -679,7 +709,11 @@ class ZwoCamera:
                 self.cam_id = int(cam_id)
                 self.selected = info
                 self.controls = self.read_controls()
-                saved = self.store.camera_settings(self.cam_id)
+                saved = self.store.snapshot_camera_settings(info["identity"])
+                if saved is None:
+                    # Import profiles created before settings were keyed by the
+                    # camera's stable serial identity.
+                    saved = self.store.camera_settings(self.cam_id)
                 if saved:
                     for name, control_type in (("gain", 0), ("exposure", 1)):
                         previous = saved.get(name)
@@ -725,7 +759,20 @@ class ZwoCamera:
             code = self.lib.ASISetControlValue(self.cam_id, typ, int(value), int(bool(auto)))
             if code: raise RuntimeError(f"Set {name} failed (SDK {code})")
             self.store.save_control(self.cam_id, self.selected["name"], name, value, auto)
+            self.store.save_snapshot_control(self.selected["identity"], self.selected["name"], name, value, auto)
             return self.status()
+
+    def save_active_snapshot_profile(self):
+        """Persist the camera's effective control values under its serial identity."""
+        if self.cam_id is None or self.selected is None:
+            return
+        for name, control_type in (("gain", 0), ("exposure", 1)):
+            value, auto = C.c_long(), C.c_int()
+            with self.lock:
+                code = self.lib.ASIGetControlValue(self.cam_id, control_type, C.byref(value), C.byref(auto))
+            if code == 0:
+                self.store.save_snapshot_control(self.selected["identity"], self.selected["name"],
+                                                 name, value.value, bool(auto.value))
 
     def set_view(self, camera_id, zoom, rotation):
         zoom = float(zoom)
@@ -831,6 +878,7 @@ class ZwoCamera:
         self.thread.join(timeout=6)
         with self.lock:
             if self.cam_id is not None:
+                self.save_active_snapshot_profile()
                 self.lib.ASIStopVideoCapture(self.cam_id)
                 self.lib.ASICloseCamera(self.cam_id)
                 self.cam_id = None
@@ -845,10 +893,11 @@ class ZwoCamera:
         return self.recorder.save_still(info, raw, size, captured_at)
 
     def _capture_other_camera(self, info):
-        """Take one still exposure on a camera that is not streaming preview."""
+        """Capture a fresh frame using this camera's saved snapshot profile."""
         cam_id = int(info["id"])
         opened = False
         exposure_started = False
+        video_started = False
         restore = []
         with self.snapshot_condition:
             if self.cam_id == cam_id:
@@ -869,7 +918,10 @@ class ZwoCamera:
             if code:
                 raise RuntimeError(f"{info['name']}: set image format failed (SDK {code})")
 
-            saved = self.store.camera_settings(cam_id) or {}
+            saved = self.store.snapshot_camera_settings(info["identity"])
+            if saved is None:
+                # Migrate a camera's previous numeric-ID settings when possible.
+                saved = self.store.camera_settings(cam_id)
             count = C.c_int()
             with self.lock:
                 code = self.lib.ASIGetNumOfControls(cam_id, C.byref(count))
@@ -883,7 +935,7 @@ class ZwoCamera:
                 if code == 0:
                     caps_by_type[caps.ControlType] = caps
 
-            exposure_value = 100_000
+            desired_auto = {}
             for name, control_type in (("gain", 0), ("exposure", 1)):
                 caps = caps_by_type.get(control_type)
                 if not caps or not caps.IsWritable:
@@ -893,52 +945,117 @@ class ZwoCamera:
                     get_code = self.lib.ASIGetControlValue(cam_id, control_type, C.byref(old_value), C.byref(old_auto))
                 if get_code == 0:
                     restore.append((control_type, old_value.value, old_auto.value))
-                previous = saved.get(name)
-                value = int(previous["value"]) if previous else int(caps.DefaultValue)
-                # The SDK only applies auto controls in video mode. Use the
-                # last saved value for single-frame exposures and disable auto.
-                auto = False
-                if name == "exposure":
-                    value = min(max(value, 1), 30_000_000)
-                    exposure_value = value
+                previous = (saved or {}).get(name)
+                if previous:
+                    value = int(previous["value"])
+                    auto = bool(previous["auto"] and caps.IsAutoSupported)
+                elif name == "gain":
+                    # A new camera starts with plenty of sensitivity; auto
+                    # exposure can shorten the exposure in bright conditions.
+                    value = int(caps.MaxValue)
+                    auto = False
+                else:
+                    value = int(caps.DefaultValue)
+                    auto = bool(caps.IsAutoSupported)
+                value = min(max(value, int(caps.MinValue)), int(caps.MaxValue))
+                desired_auto[name] = auto
                 with self.lock:
                     code = self.lib.ASISetControlValue(cam_id, control_type, value, int(auto))
                 if code:
                     raise RuntimeError(f"{info['name']}: set {name} failed (SDK {code})")
 
-            with self.lock:
-                code = self.lib.ASIStartExposure(cam_id, 0)
-            if code:
-                raise RuntimeError(f"{info['name']}: start still exposure failed (SDK {code})")
-            exposure_started = True
-            deadline = time.monotonic() + min(40, exposure_value / 1_000_000 + 8)
-            status = C.c_int()
-            while time.monotonic() < deadline:
+            if any(desired_auto.values()):
+                # ZWO auto gain/exposure only operates while video frames are
+                # being read. Let it settle, then use the latest video frame.
                 with self.lock:
-                    code = self.lib.ASIGetExpStatus(cam_id, C.byref(status))
+                    code = self.lib.ASIStartVideoCapture(cam_id)
                 if code:
-                    raise RuntimeError(f"{info['name']}: exposure status failed (SDK {code})")
-                if status.value == 2:  # ASI_EXP_SUCCESS
-                    break
-                if status.value == 3:  # ASI_EXP_FAILED
-                    raise RuntimeError(f"{info['name']}: still exposure failed")
-                time.sleep(0.1)
+                    raise RuntimeError(f"{info['name']}: start snapshot video failed (SDK {code})")
+                video_started = True
+                size = int(info["width"]) * int(info["height"]) * 3
+                buf = (C.c_ubyte * size)()
+                start = time.monotonic()
+                deadline = start + 40
+                latest = None
+                frame_count = 0
+                stable_count = 0
+                previous_values = None
+                while time.monotonic() < deadline:
+                    timeout_ms = min(5000, max(100, int((deadline - time.monotonic()) * 1000)))
+                    with self.lock:
+                        code = self.lib.ASIGetVideoData(cam_id, buf, size, timeout_ms)
+                    if code == 11:  # ASI_ERROR_TIMEOUT: wait for the next frame.
+                        continue
+                    if code:
+                        raise RuntimeError(f"{info['name']}: snapshot video frame failed (SDK {code})")
+                    latest = bytes(buf)
+                    frame_count += 1
+                    current_values = []
+                    for control_type in (0, 1):
+                        value, auto = C.c_long(), C.c_int()
+                        with self.lock:
+                            read_code = self.lib.ASIGetControlValue(cam_id, control_type,
+                                                                   C.byref(value), C.byref(auto))
+                        if read_code == 0:
+                            current_values.append((value.value, auto.value))
+                    current_values = tuple(current_values)
+                    stable_count = stable_count + 1 if current_values == previous_values else 0
+                    previous_values = current_values
+                    if frame_count >= 4 and stable_count >= 2 and time.monotonic() - start >= 3:
+                        break
+                if latest is None:
+                    raise RuntimeError(f"{info['name']}: no snapshot video frame received")
+                raw = latest
             else:
-                raise RuntimeError(f"{info['name']}: still exposure timed out")
+                saved_exposure = (saved or {}).get("exposure") or {}
+                exposure_value = int(saved_exposure.get("value", 100_000))
+                exposure_value = min(max(exposure_value, 1), 30_000_000)
+                with self.lock:
+                    code = self.lib.ASIStartExposure(cam_id, 0)
+                if code:
+                    raise RuntimeError(f"{info['name']}: start still exposure failed (SDK {code})")
+                exposure_started = True
+                deadline = time.monotonic() + min(40, exposure_value / 1_000_000 + 8)
+                status = C.c_int()
+                while time.monotonic() < deadline:
+                    with self.lock:
+                        code = self.lib.ASIGetExpStatus(cam_id, C.byref(status))
+                    if code:
+                        raise RuntimeError(f"{info['name']}: exposure status failed (SDK {code})")
+                    if status.value == 2:  # ASI_EXP_SUCCESS
+                        break
+                    if status.value == 3:  # ASI_EXP_FAILED
+                        raise RuntimeError(f"{info['name']}: still exposure failed")
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError(f"{info['name']}: still exposure timed out")
 
-            size = int(info["width"]) * int(info["height"]) * 3
-            buf = (C.c_ubyte * size)()
-            with self.lock:
-                code = self.lib.ASIGetDataAfterExp(cam_id, buf, size)
-            if code:
-                raise RuntimeError(f"{info['name']}: read still image failed (SDK {code})")
-            return bytes(buf)
+                size = int(info["width"]) * int(info["height"]) * 3
+                buf = (C.c_ubyte * size)()
+                with self.lock:
+                    code = self.lib.ASIGetDataAfterExp(cam_id, buf, size)
+                if code:
+                    raise RuntimeError(f"{info['name']}: read still image failed (SDK {code})")
+                raw = bytes(buf)
+
+            # Persist the effective values, including values chosen by auto,
+            # so this camera resumes from its own most recent settings.
+            for name, control_type in (("gain", 0), ("exposure", 1)):
+                value, auto = C.c_long(), C.c_int()
+                with self.lock:
+                    code = self.lib.ASIGetControlValue(cam_id, control_type, C.byref(value), C.byref(auto))
+                if code == 0:
+                    self.store.save_snapshot_control(info["identity"], info["name"],
+                                                     name, value.value, bool(auto.value))
+            return raw
         finally:
             if exposure_started:
                 with self.lock:
                     self.lib.ASIStopExposure(cam_id)
             if opened:
                 with self.lock:
+                    if video_started:
+                        self.lib.ASIStopVideoCapture(cam_id)
                     for control_type, value, auto in restore:
                         self.lib.ASISetControlValue(cam_id, control_type, value, auto)
                     self.lib.ASICloseCamera(cam_id)

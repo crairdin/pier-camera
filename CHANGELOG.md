@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Capture fresh snapshots from non-selected cameras using their own saved gain and exposure profile.
+- Use a short video capture when a camera profile enables auto gain or auto exposure.
+- Default cameras without a saved profile to maximum gain and auto exposure.
+- Store snapshot profiles by camera serial number when available.
+
 ## 0.2.0
 
 - Put the snapshot timeline on its own full-width row.
