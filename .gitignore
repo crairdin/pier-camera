@@ -1,0 +1,20 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+
+# Local settings, credentials, and state
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.db
+
+# Generated captures and build bundles
+captures/
+images/
+recordings/
+build/
+dist/
+*.tar.gz
+*.zip
+*.log
