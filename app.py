@@ -38,6 +38,11 @@ SNAPSHOT_INTERVAL_OPTIONS = (1, 2, 5, 10, 15, 30, 60)
 DEFAULT_SNAPSHOT_MINUTES = SNAPSHOT_INTERVAL // 60 if SNAPSHOT_INTERVAL % 60 == 0 and SNAPSHOT_INTERVAL // 60 in SNAPSHOT_INTERVAL_OPTIONS else 5
 
 
+def image_from_zwo(raw, size):
+    """Convert ZWO ASI_IMG_RGB24 bytes (BGR byte order) to a Pillow RGB image."""
+    return Image.frombytes("RGB", size, raw, "raw", "BGR")
+
+
 def snapshot_upload_url(store):
     configured = store.preference("snapshot_upload_url", None)
     return (configured if configured is not None and configured.strip() else SNAPSHOT_API).strip().rstrip("/")
@@ -261,7 +266,7 @@ class RecordingManager:
         partial_path = self.directory / f".{stem}.partial.mp4"
         output_size = f"{width}x{height}"
         command = [shutil.which("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostats", "-y",
-                   "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", output_size,
+                   "-f", "rawvideo", "-pixel_format", "bgr24", "-video_size", output_size,
                    "-framerate", str(fps), "-i", "pipe:0", "-an"]
         if scale_filter:
             command += ["-vf", scale_filter]
@@ -373,7 +378,7 @@ class RecordingManager:
         filename = f"{stem}.jpg"
         final_path = self.directory / filename
         partial_path = self.directory / f".{stem}.partial.jpg"
-        image = Image.frombytes("RGB", size, raw)
+        image = image_from_zwo(raw, size)
         try:
             image.save(partial_path, format="JPEG", quality=95, optimize=True)
             os.replace(partial_path, final_path)
@@ -967,7 +972,7 @@ class ZwoCamera:
                     continue
                 size = (int(info["width"]), int(info["height"]))
                 captured_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            image = Image.frombytes("RGB", size, raw)
+            image = image_from_zwo(raw, size)
             image.thumbnail((1600, 1200))
             jpeg = io.BytesIO()
             image.save(jpeg, format="JPEG", quality=84, optimize=True)
@@ -997,7 +1002,7 @@ class ZwoCamera:
                 continue
             try:
                 raw = bytes(buf)
-                image = Image.frombytes("RGB", (info["width"], info["height"]), raw)
+                image = image_from_zwo(raw, (info["width"], info["height"]))
                 image.thumbnail((1600, 1000))
                 stream = io.BytesIO()
                 image.save(stream, format="JPEG", quality=82)
