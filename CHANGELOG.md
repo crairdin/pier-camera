@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Add a macOS SDK path and user data directory while preserving the Raspberry Pi defaults.
+- Add a separate macOS LaunchAgent installer; the Raspberry Pi systemd installer remains unchanged.
+
 ## 0.3.0
 
 - Capture fresh snapshots from non-selected cameras using their own saved gain and exposure profile.

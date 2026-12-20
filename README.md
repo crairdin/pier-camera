@@ -1,11 +1,13 @@
 # Pier Camera
 
 Pier Camera is a browser-based live viewer and capture tool for ZWO ASI
-planetary cameras on Raspberry Pi. It supports camera selection and naming,
+planetary cameras on Raspberry Pi or macOS. It supports camera selection and naming,
 manual or automatic gain and exposure, preview zoom and rotation, still images,
 video, time-lapse, and optional timed JPEG uploads to a snapshot receiver.
 
-## Requirements
+[Install on a Pi](#install-on-a-pi) · [Install on macOS](#install-on-macos)
+
+## Raspberry Pi requirements
 
 - Raspberry Pi 4 or 5 running 64-bit Raspberry Pi OS.
 - A ZWO ASI camera connected by USB.
@@ -69,6 +71,59 @@ For multiple Pis, install a candidate release on one pilot Pi first. After
 review, install the same versioned package on the remaining Pis. This project
 does not yet include a multi-Pi deployment command.
 
+## Install on macOS
+
+The macOS installer is separate from the Raspberry Pi installer. It keeps the
+Pi setup intact and installs a user LaunchAgent on the Mac so Pier Camera
+starts when that user logs in. The app's settings and captures go under
+`~/Library/Application Support/Pier Camera/data`.
+
+Requirements:
+
+- Python 3.9 or newer and Apple Command Line Tools (install with `xcode-select --install` if needed).
+- The SDK's `libASICamera2.dylib`. It is not bundled with Pier Camera.
+- Internet access for Pillow and, if needed, FFmpeg and libusb.
+
+Download the [ASI Camera SDK from ZWO](https://www.zwoastro.com/software/product-sdk/).
+Unzip the SDK and extract the Linux/Mac tar.bz2 inside it. In the extracted
+SDK, use `lib/mac_arm64/libASICamera2.dylib` for Apple silicon or
+`lib/mac/libASICamera2.dylib` for Intel. Keep the SDK in a permanent folder.
+The Apple silicon setup was developed with SDK 1.42 on macOS 26.5.
+Intel Macs have not been verified.
+
+Sign in to the Mac, quit ASICap, and open Terminal in the extracted Pier
+Camera folder. Substitute the full library path below. If the SDK expects
+Homebrew libusb and it is missing, the installer links a private copy of
+the library to libusb in the app environment.
+
+```sh
+ASI_SDK="/path/to/lib/mac_arm64/libASICamera2.dylib" bash deploy-macos.sh
+```
+
+The installer creates a Python virtual environment, copies the app, and
+registers `com.craigrairdin.pier-camera` with `launchd`. By default it listens
+on the Mac's Tailnet address at port 8088 when the Tailscale command is
+available. Otherwise, it listens on localhost only. To choose a specific
+address, set `PIER_CAMERA_HOST` during installation:
+
+```sh
+PIER_CAMERA_HOST="$(tailscale ip -4)" ASI_SDK=/path/to/libASICamera2.dylib ./deploy-macos.sh
+```
+
+To update, run `bash deploy-macos.sh` from the new release. The installer
+keeps the SDK path, network address, snapshot credentials and saved data.
+The service runs while the user is logged in. Open the address printed by
+the installer. There is no built-in login.
+
+For optional uploads, set `PIER_CAMERA_SNAPSHOT_API` and
+`PIER_CAMERA_SNAPSHOT_TOKEN` in the installer environment. The installer saves
+them in the private LaunchAgent file. Use the gear in the web page to set
+the upload interval. Use your own receiver and token.
+
+Quit ASICap/ASIStudio while Pier Camera is using a camera; the camera should
+have one controlling application at a time. The same Mac can still browse to
+the Pi-hosted app when the cameras are connected to the Pi.
+
 ## Optional snapshot receiver
 
 `snapshot-receiver/` contains a small receiver and a sample gallery for a
@@ -91,6 +146,9 @@ serial numbers when available.
 - Still captures: `/var/lib/pier-camera/images`
 - Videos and time-lapses: `/var/lib/pier-camera/recordings`
 - Service logs: `journalctl -u pier-camera`
+
+On macOS, the LaunchAgent writes logs under
+`~/Library/Application Support/Pier Camera/data/logs/`.
 
 The project is licensed under the MIT License. The license allows commercial
 use and redistribution, including selling copies, provided the original
